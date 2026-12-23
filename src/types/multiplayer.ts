@@ -9,6 +9,7 @@ export interface MultiPlayer {
 }
 
 export interface MultiplayerDraftState {
+    hasPicked: boolean;
     hand: ScryfallCard[];
     packNumber: number;
     pickNumber: number;

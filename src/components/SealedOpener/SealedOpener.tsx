@@ -1,7 +1,10 @@
+import { downloadPool } from '../../services/tts';
+import { speeds, usePreferences } from '../../context/preferences';
+import { makePacks } from '../../services/packPlan';
+import { SizeRail, PickChart } from '../TableTools';
 import { useState, useEffect } from 'react';
 import type { ScryfallCard, DraftSettings } from '../../types';
-import { generateBooster } from '../../services/boosterGenerator';
-import { fetchSetCards, shouldRotateCard, fetchCardText } from '../../services/scryfall';
+import { shouldRotateCard, fetchCardText } from '../../services/scryfall';
 import { formatOracleText } from '../../services/textFormatter';
 import { Card } from '../Card';
 import { PoolView } from '../PoolView/PoolView';
@@ -19,19 +22,20 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
 
     const [currentPackIndex, setCurrentPackIndex] = useState(0);
     const [packsOpened, setPacksOpened] = useState<ScryfallCard[][]>([]);
-    const [isOpening, setIsOpening] = useState(false);
+    const { prefs } = usePreferences();
+    const [revealed,setRevealed] = useState(0);
+    const [retry,setRetry] = useState(0);
     const [showAllCards, setShowAllCards] = useState(false);
     const [hoveredCard, setHoveredCard] = useState<ScryfallCard | null>(null);
     const [cardText, setCardText] = useState<string>('');
     const [showExport, setShowExport] = useState(false);
     const [exportFormat, setExportFormat] = useState<'mtga' | 'scryfall'>('mtga');
-    // Track which cards in the current pack have been revealed (for flip animation)
-    const [revealedCards, setRevealedCards] = useState<Set<number>>(new Set());
     const [isFlipped, setIsFlipped] = useState(false);
 
     // Persistent hover handler - card stays displayed until a new one is hovered
     function handleCardHover(card: ScryfallCard) {
         if (hoveredCard?.id !== card.id) {
+            setCardText('');
             setHoveredCard(card);
             setIsFlipped(false); // Reset flip state for new card
         }
@@ -39,10 +43,7 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
 
     // Effect to fetch card text when hover changes
     useEffect(() => {
-        if (!hoveredCard) {
-            setCardText('');
-            return;
-        }
+        if (!hoveredCard) return;
 
         let ignore = false;
         fetchCardText(hoveredCard.id).then(text => {
@@ -56,27 +57,10 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
         let ignore = false;
 
         async function initPacks() {
-            setLoading(true);
             try {
-                // Optimization: Fetch cards once
-                const poolCards = await fetchSetCards(settings.setCode);
-
-                const packs: ScryfallCard[][] = [];
-                for (let i = 0; i < settings.numberOfPacks; i++) {
-                    const booster = await generateBooster(
-                        settings.setCode,
-                        settings.boosterType,
-                        undefined,
-                        poolCards
-                    );
-                    packs.push(booster.cards);
-                }
-
+                const packs = await makePacks(settings,1);
                 if (!ignore) {
-                    setPacksOpened(packs);
-                    // Trigger animation for first pack
-                    // We set currentPackIndex to -1 explicitly to trigger the effect
-                    setCurrentPackIndex(-1);
+                    setPacksOpened(packs.map(round => round[0].cards));
                     setLoading(false);
                 }
             } catch (err) {
@@ -93,63 +77,50 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
         return () => {
             ignore = true;
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []); // Only run once on mount
+    }, [settings,retry]);
 
-    // Effect to trigger opening of first pack safely
+    const currentPack = packsOpened[currentPackIndex] ?? [];
+    const delay = speeds[prefs.speed];
+    const visible = Math.min(revealed,currentPack.length);
+    const isOpening = visible < currentPack.length;
+    const allOpened = !isOpening && currentPackIndex === packsOpened.length-1;
+    const openedCards = [...packsOpened.slice(0,currentPackIndex).flat(), ...currentPack.slice(0,visible)];
+
     useEffect(() => {
-        if (packsOpened.length > 0 && currentPackIndex === -1) {
-            const timer = setTimeout(() => {
-                openNextPack();
-            }, 100);
-            return () => clearTimeout(timer);
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [packsOpened, currentPackIndex]);
+        if (!isOpening || delay<0) return;
+        const timeout = setTimeout(()=>setRevealed(delay===0 ? currentPack.length : visible+1),delay);
+        return ()=>clearTimeout(timeout);
+    },[currentPackIndex, currentPack.length, delay, visible, isOpening]);
 
-    // Manual retry function
+    useEffect(() => {
+        if (!isOpening || showExport) return;
+        const key = (event:KeyboardEvent) => {
+            if (event.code!=='Space' || document.querySelector('dialog[open]') ||
+                (event.target instanceof HTMLElement && event.target.matches('input,textarea,select'))) return;
+            event.preventDefault();
+            if (!event.repeat) setRevealed(delay<0 ? visible+1 : currentPack.length);
+        };
+        window.addEventListener('keydown',key);
+        return ()=>window.removeEventListener('keydown',key);
+    },[isOpening,showExport,delay,visible,currentPack.length]);
+
     function handleRetry() {
-        // Force re-mount or reload logic would be ideal, but for now we can just calling the logic
-        // We'll reset error and let the effect run? No, effect only runs on mount.
-        // We can duplicate the logic or extract it. Let's extract checking the code above.
-        // For simplicity in this patch, I'll essentially reload the component key or just duplicate for retry.
-        // Actually, let's just make initPacks a named function outside useEffect?
-        // But it relies on 'ignore' closure.
-        // Let's reload the page or navigate back/forth? 
-        // Or better: define generatePacks separate.
-        window.location.reload();
+        setError(null);
+        setLoading(true);
+        setRetry(prev=>prev+1);
     }
 
     function openNextPack() {
-        if (currentPackIndex < packsOpened.length) {
-            setIsOpening(true);
-            setRevealedCards(new Set()); // Reset revealed cards for new pack
-            setHoveredCard(null);
-
-            // Move to next pack immediately so we render the NEW cards (face down)
-            setCurrentPackIndex(prev => prev + 1);
-
-            const packSize = 14;
-
-            // Stagger reveal each card
-            for (let i = 0; i < packSize; i++) {
-                setTimeout(() => {
-                    setRevealedCards(prev => new Set([...prev, i]));
-                }, 300 + i * 300); // 300ms initial delay + 300ms between each card flip (slower)
-            }
-
-            // Animation complete
-            setTimeout(() => {
-                setIsOpening(false);
-            }, 300 + packSize * 300 + 500);
-        }
+        setHoveredCard(null);
+        setCurrentPackIndex(currentPackIndex+1);
+        setRevealed(0);
     }
 
     function openAllRemaining() {
-        setCurrentPackIndex(packsOpened.length);
+        setHoveredCard(null);
+        setCurrentPackIndex(packsOpened.length-1);
+        setRevealed(packsOpened[packsOpened.length-1].length);
     }
-
-
 
     if (loading) {
         return (
@@ -169,11 +140,6 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
             </div>
         );
     }
-
-    const openedCards = packsOpened.slice(0, Math.max(0, currentPackIndex)).flat();
-    const allOpened = currentPackIndex >= packsOpened.length;
-    const displayPackIndex = allOpened ? packsOpened.length - 1 : currentPackIndex;
-    const currentPack = displayPackIndex < packsOpened.length ? packsOpened[displayPackIndex] : null;
 
     // MTGA format
     function generateMTGAExport(): string {
@@ -208,7 +174,6 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
         return lines.join('\n');
     }
 
-    // TTS export removed per request
 
     function getExportContent(): string {
         switch (exportFormat) {
@@ -230,6 +195,7 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
     return (
         <div className="sealed-layout">
             <div className="sealed-main">
+                <SizeRail />
                 <div className="sealed-header">
                     <button className="btn btn-secondary" onClick={onBack}>
                         ← Back
@@ -237,7 +203,7 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
                     <div className="sealed-progress">
                         <h2>Box Brawl - {settings.setName}</h2>
                         <p className="pack-progress">
-                            {Math.max(0, currentPackIndex)} / {settings.numberOfPacks} packs opened
+                            {currentPackIndex + Number(!isOpening)} / {settings.numberOfPacks} packs opened
                         </p>
                     </div>
                     <div className="sealed-actions">
@@ -245,10 +211,9 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
                             <>
                                 <button
                                     className="btn btn-primary"
-                                    onClick={openNextPack}
-                                    disabled={isOpening}
+                                    onClick={() => isOpening ? setRevealed(delay<0 ? visible+1 : currentPack.length) : openNextPack()}
                                 >
-                                    {isOpening ? 'Opening...' : 'Open Next Pack'}
+                                    {isOpening ? (delay<0 ? 'Flip card · Space' : 'Skip · Space') : 'Open Next Pack'}
                                 </button>
                                 <button
                                     className="btn btn-secondary"
@@ -258,6 +223,7 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
                                 </button>
                             </>
                         )}
+                        {allOpened && <button className="btn btn-secondary" onClick={() => downloadPool(openedCards,settings.setName)}>Download TTS</button>}
                         {allOpened && (
                             <button className="btn btn-secondary" onClick={() => setShowExport(true)}>
                                 Export Pool
@@ -270,14 +236,14 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
                 {currentPack && (
                     <div className="current-pack-section">
                         <h3>{allOpened ? 'Last Pack' : `Pack ${currentPackIndex + 1}`}</h3>
-                        <div className={`pack-reveal ${isOpening ? 'opening' : ''}`}>
+                        <div data-speed={prefs.speed} className={`pack-reveal ${isOpening ? 'opening' : ''}`}>
                             {currentPack.map((card, i) => {
-                                const isRevealed = !isOpening || revealedCards.has(i);
+                                const isRevealed = i < visible;
                                 const rarityClass = card.rarity === 'mythic' ? 'is-mythic' :
                                     card.rarity === 'rare' ? 'is-rare' : '';
                                 return (
                                     <div
-                                        key={`${card.id}-${i}`}
+                                        key={`${currentPackIndex}-${i}`}
                                         className={`pack-card-reveal flip-card ${isRevealed ? 'flipped' : ''} ${rarityClass}`}
                                         onMouseEnter={() => isRevealed && handleCardHover(card)}
                                     >
@@ -285,7 +251,7 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
                                             <div className="flip-card-back">
                                                 <div className="card-back-design" />
                                             </div>
-                                            <div className="flip-card-front">
+                                            <div className="flip-card-front" aria-hidden={!isRevealed}>
                                                 <Card card={card} />
                                             </div>
                                         </div>
@@ -296,7 +262,7 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
                     </div>
                 )}
 
-                {/* Pool Display */}
+                <PickChart cards={openedCards} />
                 {(showAllCards || allOpened) && openedCards.length > 0 && (
                     <PoolView
                         cards={openedCards}
@@ -307,31 +273,6 @@ export function SealedOpener({ settings, onBack }: SealedOpenerProps) {
                         totalCardsCount={openedCards.length}
                     />
                 )}
-
-                {/* Pool toggle button logic is now inside PoolView if passed, or we can handle it here if we want to conditionally render PoolView (which we do). 
-                   Actually, PoolView has the toggle button inside it. 
-                   But here we control 'showAllCards'. 
-                   If '!allOpened', we want to show the toggle.
-                   Wait, my PoolView implementation rendered the toggle if 'onToggleShowAll' is provided.
-                   And it rendered the header.
-                   So I should pass onToggleShowAll.
-                */}
-
-                {/* Fallback for when pool is hidden but we want to show the toggle?
-                   No, if 'showAllCards' is false, we might still want to see the "Show Full Pool" button?
-                   Current logic:
-                   {(showAllCards || allOpened) && sortedPool && ( ... PoolView ... )}
-                   {openedCards.length > 0 && !allOpened && ( ... Toggle Button ... )}
-                   
-                   If showAllCards is false, PoolView is NOT rendered.
-                   So we need to render the toggle button separately if PoolView is not rendered?
-                   OR, we always render PoolView but tell it to be "collapsed"?
-                   No, my PoolView doesn't support "collapsed" mode where it only shows the header/button. It assumes it shows cards.
-                   
-                   Let's stick to the existing behavior:
-                   - If (showAllCards || allOpened), render PoolView. PoolView can have the "Hide" button.
-                   - If (!showAllCards && !allOpened), render just the "Show" button.
-                */}
 
                 {openedCards.length > 0 && !allOpened && !showAllCards && (
                     <div className="pool-toggle">

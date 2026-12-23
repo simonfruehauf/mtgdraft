@@ -24,7 +24,13 @@ export function Lobby({ settings, onHostStart, onGameStart, onBack }: LobbyProps
     const [isStarting, setIsStarting] = useState(false);
 
     useEffect(() => {
-        // Guest Listeners
+        const unsubscribeClose = peerService.onClose(id => {
+            if (id !== roomId) return;
+            setJoined(false);
+            setRoomId('');
+            setPlayers([]);
+            setError('Connection to the host lost.');
+        });
         const handleLobbyUpdate = (msg: PeerMessage) => {
             setPlayers(msg.payload.players);
         };
@@ -57,6 +63,7 @@ export function Lobby({ settings, onHostStart, onGameStart, onBack }: LobbyProps
         }
 
         return () => {
+            unsubscribeClose();
             peerService.off('lobby_update', handleLobbyUpdate);
             peerService.off('draft_started', handleDraftStart);
             peerService.off('room_joined', handleJoinSuccess);
@@ -107,7 +114,7 @@ export function Lobby({ settings, onHostStart, onGameStart, onBack }: LobbyProps
             await onHostStart(roomId, players);
         } catch (e) {
             console.error(e);
-            // If it failed, stop loading
+            setError(e instanceof Error ? e.message : 'Failed to generate packs. Please try again.');
             setIsStarting(false);
         }
     }
@@ -189,6 +196,7 @@ export function Lobby({ settings, onHostStart, onGameStart, onBack }: LobbyProps
                 ))}
             </div>
 
+            {error && <div className="error-message">{error}</div>}
             <div className="lobby-footer">
                 {isHost ? (
                     <button

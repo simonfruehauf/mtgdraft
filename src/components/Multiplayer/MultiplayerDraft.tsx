@@ -1,3 +1,4 @@
+import { SizeRail, PickChart } from '../TableTools';
 import { useState, useEffect } from 'react';
 
 import { peerService, type PeerMessage } from '../../services/peerService';
@@ -5,7 +6,7 @@ import { hostDraftManager } from '../../services/HostDraftManager';
 import { Card } from '../Card';
 import { shouldRotateCard } from '../../services/scryfall';
 import type { ScryfallCard } from '../../types';
-import type { MultiPlayer, MultiplayerDraftState } from '../../types/multiplayer';
+import type { MultiplayerDraftState } from '../../types/multiplayer';
 // Reuse styles from DraftPick
 import '../DraftPick/DraftPick.css';
 
@@ -22,9 +23,9 @@ export function MultiplayerDraft({ roomId, onComplete }: MultiplayerDraftProps) 
         }
         return null;
     });
-    const [selectedCard, setSelectedCard] = useState<ScryfallCard | null>(null);
+    const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
     const [myPicks, setMyPicks] = useState<ScryfallCard[]>([]);
-    const [waitingMessage, setWaitingMessage] = useState<string | null>(null);
+    const [hostLost, setHostLost] = useState(false);
 
     // Check if we are host
     const isHost = roomId === peerService.getId();
@@ -35,36 +36,23 @@ export function MultiplayerDraft({ roomId, onComplete }: MultiplayerDraftProps) 
     const packNumber = gameState?.packNumber || 1;
 
     useEffect(() => {
-        // Reset selection and waiting message when we move to a new pick/pack
-        // This avoids resetting UI when we just receive a polling update with the same state
-
-        if (selectedCard) setSelectedCard(null);
-        setWaitingMessage(null);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [gameState?.packNumber, gameState?.pickNumber]);
-
-    useEffect(() => {
+        const unsubscribeClose = peerService.onClose(id => {
+            if (id === roomId) setHostLost(true);
+        });
         let unsubscribeHost: (() => void) | undefined;
 
         // Common Handlers
         const handlePickConfirmed = (msg: PeerMessage) => {
             setMyPicks(prev => [...prev, msg.payload.card]);
-            setWaitingMessage("Waiting for other players...");
+            setGameState(prev => prev && { ...prev, hasPicked: true });
         };
 
-        const handleStatusUpdate = () => {
-            // Optional logic: we could visualize who we are waiting for using msg.payload.waitingFor
+        const handleStatusUpdate = (msg: PeerMessage) => {
+            setGameState(prev => prev && { ...prev, waitingFor: msg.payload.waitingFor });
         };
 
         const handleDraftComplete = (msg: PeerMessage) => {
-            // Find our picks. msg.payload.players is list.
-            const myData = msg.payload.players.find((p: MultiPlayer) => p.id === peerService.getId());
-            if (myData) {
-                onComplete(myData.picks);
-            } else {
-                // Fallback to local state if for some reason not found
-                onComplete(myPicks);
-            }
+            onComplete(msg.payload.picks);
         };
 
         const handleDraftState = (msg: PeerMessage) => {
@@ -80,9 +68,7 @@ export function MultiplayerDraft({ roomId, onComplete }: MultiplayerDraftProps) 
         if (isHost) {
             // Initial state handled by useState lazy init
 
-            unsubscribeHost = hostDraftManager.subscribe((state) => {
-                setGameState(state);
-            });
+            unsubscribeHost = hostDraftManager.subscribe(setGameState, onComplete);
         }
 
         return () => {
@@ -90,9 +76,9 @@ export function MultiplayerDraft({ roomId, onComplete }: MultiplayerDraftProps) 
             peerService.off('player_status_update', handleStatusUpdate);
             peerService.off('draft_complete', handleDraftComplete);
             peerService.off('draft_state', handleDraftState);
+            unsubscribeClose();
             if (unsubscribeHost) unsubscribeHost();
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isHost, onComplete, roomId]);
 
     // State Polling (for Guests)
@@ -110,19 +96,18 @@ export function MultiplayerDraft({ roomId, onComplete }: MultiplayerDraftProps) 
         return () => clearInterval(interval);
     }, [isHost, roomId]);
 
-    function handleConfirmPick() {
-        if (!selectedCard) return;
+    const selectedCard = selectedSlot === null ? null : currentPack[selectedSlot];
 
-        // Logging removed
-
+    function handleConfirmPick(slot = selectedSlot) {
+        if (slot === null || !currentPack[slot] || gameState?.hasPicked) return;
+        setSelectedSlot(null);
+        setHoveredCard(null);
+        setGameState(prev => prev && { ...prev, hasPicked: true });
         if (isHost) {
-            // Host action
-            hostDraftManager.handleHostPick(selectedCard.id);
-            setMyPicks(prev => [...prev, selectedCard]);
-            setWaitingMessage("Waiting for other players...");
+            hostDraftManager.handleHostPick(slot);
+            setMyPicks(prev => [...prev, currentPack[slot]]);
         } else {
-            // Guest action
-            peerService.send(roomId, 'make_pick', { cardId: selectedCard.id });
+            peerService.send(roomId, 'make_pick', { slot, pickNumber });
         }
     }
 
@@ -140,30 +125,31 @@ export function MultiplayerDraft({ roomId, onComplete }: MultiplayerDraftProps) 
         setHoveredCard(null);
     }
 
-    // Import helper if not already imported (it's not, we need to add it to imports)
-    // Actually, I'll add the import in a separate edit or assume I can add it now.
-    // Wait, I can't add imports easily with replace_file_content if I'm only replacing this block.
-    // I will replace the component body and then I will check imports.
-
-    // ... wait, I need `shouldRotateCard` which is not imported. 
-    // I should use multi_replace to handle imports and the component body.
-    // But since I'm here, I will just rewrite the component body to match the DraftPick structure
-    // and I'll do a separate pass for imports if needed, or I'll just use replace_file_content on the whole file 
-    // but that's risky if it's too big. The file is small enough (189 lines).
-    // Let's stick to the plan: I'll replace the return statement and add the necessary state/functions.
+    if (hostLost) {
+        return (
+            <div className="waiting-screen">
+                <h2>Connection to the host lost</h2>
+                <button className="btn btn-primary" onClick={() => onComplete(myPicks)}>
+                    View confirmed picks ({myPicks.length})
+                </button>
+            </div>
+        );
+    }
 
     if (!gameState) {
         return <div className="loading">Loading draft state...</div>;
     }
 
-    if (waitingMessage) {
+    if (gameState.hasPicked) {
         return (
             <div className="draft-layout">
                 <div className="draft-main">
+                <SizeRail />
+                <div className="compact-chart"><PickChart cards={myPicks} /></div>
                     <div className="waiting-screen">
                         <h2>Pack {packNumber}, Pick {pickNumber}</h2>
                         <div className="waiting-animation">⏳</div>
-                        <p>{waitingMessage}</p>
+                        <p>Waiting for other players...</p>
                         {gameState.waitingFor && gameState.waitingFor.length > 0 && (
                             <p className="waiting-details">Waiting for: {gameState.waitingFor.join(', ')}</p>
                         )}
@@ -184,6 +170,7 @@ export function MultiplayerDraft({ roomId, onComplete }: MultiplayerDraftProps) 
     function renderPickList() {
         return (
             <div className="pool-preview">
+                    <PickChart cards={myPicks} />
                 <h3>Your Picks ({myPicks.length})</h3>
 
                 {(['mythic', 'rare', 'uncommon', 'common'] as const).map(rarity => {
@@ -218,6 +205,8 @@ export function MultiplayerDraft({ roomId, onComplete }: MultiplayerDraftProps) 
     return (
         <div className="draft-layout">
             <div className="draft-main">
+                <SizeRail />
+                <div className="compact-chart"><PickChart cards={myPicks} /></div>
                 <div className="draft-header">
                     <div className="draft-info">
                         <div className="draft-info-item">
@@ -233,7 +222,7 @@ export function MultiplayerDraft({ roomId, onComplete }: MultiplayerDraftProps) 
                         <button
                             className="btn btn-primary"
                             disabled={!selectedCard}
-                            onClick={handleConfirmPick}
+                            onClick={() => handleConfirmPick()}
                         >
                             Confirm Pick
                         </button>
@@ -244,19 +233,16 @@ export function MultiplayerDraft({ roomId, onComplete }: MultiplayerDraftProps) 
                     {currentPack.map((card, index) => (
                         <div
                             key={`${card.id}-${index}`}
-                            className={`pack-card ${selectedCard?.id === card.id ? 'selected' : ''}`}
-                            onClick={() => setSelectedCard(card)}
+                            className={`pack-card ${selectedSlot === index ? 'selected' : ''}`}
+                            onClick={() => setSelectedSlot(index)}
                             onMouseEnter={() => handleCardHover(card)}
                             onMouseLeave={handleCardLeave}
-                            onDoubleClick={() => {
-                                setSelectedCard(card);
-                                handleConfirmPick();
-                            }}
+                            onDoubleClick={() => handleConfirmPick(index)}
                         >
                             <Card
                                 card={card}
-                                selected={selectedCard?.id === card.id}
-                                onClick={() => setSelectedCard(card)}
+                                selected={selectedSlot === index}
+                                onClick={() => setSelectedSlot(index)}
                             />
                         </div>
                     ))}

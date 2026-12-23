@@ -1,3 +1,5 @@
+import { downloadPool } from '../../services/tts';
+import { SizeRail, PickChart } from '../TableTools';
 import { useState, useEffect } from 'react';
 import type { ScryfallCard } from '../../types';
 import { Card } from '../Card';
@@ -24,6 +26,7 @@ export function DraftComplete({ picks, setName, onNewDraft, onRedoDraft, onExpor
     // Persistent hover handler - card stays displayed until a new one is hovered
     function handleCardHover(card: ScryfallCard) {
         if (hoveredCard?.id !== card.id) {
+            setCardText('');
             setHoveredCard(card);
             setIsFlipped(false); // Reset flip state for new card
         }
@@ -31,10 +34,7 @@ export function DraftComplete({ picks, setName, onNewDraft, onRedoDraft, onExpor
 
     // Effect to fetch card text when hover changes
     useEffect(() => {
-        if (!hoveredCard) {
-            setCardText('');
-            return;
-        }
+        if (!hoveredCard) return;
 
         let ignore = false;
         fetchCardText(hoveredCard.id).then(text => {
@@ -49,6 +49,7 @@ export function DraftComplete({ picks, setName, onNewDraft, onRedoDraft, onExpor
     return (
         <div className="sealed-layout draft-complete-layout">
             <div className="sealed-main">
+                <SizeRail />
                 <div className="sealed-header">
                     <div className="sealed-progress">
                         <h2>Draft Complete - {setName}</h2>
@@ -57,6 +58,7 @@ export function DraftComplete({ picks, setName, onNewDraft, onRedoDraft, onExpor
                         </p>
                     </div>
                     <div className="sealed-actions">
+                        <button disabled={!picks.length} className="btn btn-secondary" onClick={() => downloadPool(picks,setName)}>Download TTS</button>
                         <button className="btn btn-secondary" onClick={onExport}>
                             Export Pool
                         </button>
@@ -69,6 +71,7 @@ export function DraftComplete({ picks, setName, onNewDraft, onRedoDraft, onExpor
                     </div>
                 </div>
 
+                <PickChart cards={picks} />
                 <PoolView
                     cards={picks}
                     onCardHover={handleCardHover}

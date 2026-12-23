@@ -68,14 +68,13 @@
 /* Flip card container */
 .flip-card {
     width: var(--card-width);
-    height: var(--card-height);
+    align-self: flex-start;
     perspective: 1000px;
 }
 
 .flip-card-inner {
     position: relative;
     width: 100%;
-    height: 100%;
     transform-style: preserve-3d;
     transition: transform 0.5s ease;
 }
@@ -84,26 +83,41 @@
     transform: rotateY(180deg);
 }
 
-.flip-card-back {
-    position: absolute;
-    width: 100%;
-    height: 100%;
-    backface-visibility: hidden;
-    border-radius: var(--radius);
-    overflow: hidden;
-}
-
+/* Keep the face in flow so each row includes all its badge lines. */
 .flip-card-front {
-    position: absolute;
-    width: 100%;
-    height: 100%;
+    position: relative;
     backface-visibility: hidden;
-    /* Allow badges to overflow */
     border-radius: var(--radius);
     transform: rotateY(180deg);
 }
 
+.flip-card-front .card-image {
+    height: var(--card-height);
+}
+
+/* The sidebar already shows a zoomed preview. Keep adjacent rows clear. */
+.flip-card-front .card-container:hover {
+    transform: none;
+    box-shadow: none;
+}
+
+.flip-card-front .card-badges {
+    gap: 3px;
+}
+
+.flip-card-front .card-badge {
+    border-radius: 999px;
+    padding: 2px 6px;
+    line-height: 1.25;
+    font-size: 0.5625rem;
+}
+
 .flip-card-back {
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--card-height);
+    backface-visibility: hidden;
+    overflow: hidden;
     background: url('../../assets/backside.webp') no-repeat center center;
     background-size: cover;
     border-radius: var(--radius);
@@ -366,3 +380,6 @@
         display: none;
     }
 }
+.pack-reveal[data-speed=instant] .flip-card-inner { transition:none }
+.pack-reveal[data-speed=instant] .pack-card-reveal.flipped .flip-card-front::before { animation:none }
+.pack-reveal[data-speed=fast] .flip-card-inner { transition-duration:180ms }

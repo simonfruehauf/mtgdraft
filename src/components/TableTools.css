@@ -1,0 +1,44 @@
+.nav-links,.settings-sheet footer { display:flex; align-items:center; gap:8px; justify-content:space-between }
+.settings-sheet { margin:auto; padding:24px; width:min(390px,94vw); border-radius:14px; color:var(--text-primary); background:var(--bg-raised); border:1px solid var(--border-hover); box-shadow:var(--shadow-lg); }
+.settings-sheet::backdrop { background:#000a }
+.settings-sheet label,.settings-sheet footer { display:block; margin-top:20px; font-size:14px }
+.settings-sheet footer { display:flex }
+.settings-sheet p,.pick-chart small { font-size:12px; color:var(--text-secondary); margin-top:7px }
+.settings-sheet select,.settings-sheet input[type=range] { width:100%; display:block; margin-top:8px }
+.table-root input { accent-color:var(--accent) }
+.table-root :is(.draft-main,.sealed-main) { padding-left:54px; min-width:0 }
+.size-rail { position:fixed; left:8px; top:36vh; display:flex; flex-direction:column; align-items:center; border-radius:18px; border:1px solid var(--border-hover); background:var(--bg-raised); padding:4px; z-index:101; box-shadow:var(--shadow-md) }
+.size-rail input { writing-mode:vertical-lr; direction:rtl; height:clamp(72px,17vh,160px); cursor:pointer }
+.size-rail button,.pick-chart button { background:none; color:var(--text-secondary); border:0; cursor:pointer; padding:4px; font-size:16px }
+.size-rail button:last-child { font-size:10px }
+.size-rail button:hover,.pick-chart button:hover { color:white }
+.pick-chart { margin-bottom:12px }
+.pick-chart button { font-size:12px; border:1px solid var(--border-hover); border-radius:6px; padding:5px 10px; margin-right:6px }
+.pick-chart button[aria-pressed=true] { border-color:var(--accent); background:var(--accent-muted); color:white }
+.bar-row { display:flex; align-items:end; gap:5px; max-width:365px; margin-top:8px }
+.bar-row div { text-align:center; font-size:11px; flex:1; font-variant-numeric:tabular-nums }
+.bar-row span { display:block; border-radius:3px 3px 0 0; margin:3px 0 }
+.table-root .card-badges { max-width:100%; row-gap:3px }
+.table-root .card-badge { border-radius:12px; padding:2px 6px; line-height:1.25; font-size:9px }
+.table-root .card-container.card-small .card-badge { padding:1px 2px; font-size:7px }
+.card-badge.rank { background:#262630; border:1px solid var(--rank); color:var(--rank) }
+.sealed-actions,.draft-header,.draft-controls { flex-wrap:wrap }
+.table-root .pack-card { align-self:flex-start }
+.table-root .draft-sidebar .pool-preview { min-height:160px }
+.table-root .draft-sidebar { overflow-y:auto }
+@media(max-width:900px) {
+  .table-root .sealed-layout { grid-template-columns:1fr }
+  .table-root .sealed-sidebar { display:none }
+  .table-root .header { padding:6px 10px }
+  .table-root .logo { font-size:13px }
+  .table-root .draft-info { gap:10px }
+}
+ .card-container { --rank:#d0d1d6 }
+.card-container.rarity-uncommon { --rank:#9dd7df }
+.card-container.rarity-rare { --rank:#f2cb6a }
+.card-container.rarity-mythic { --rank:#ff9367 }
+@media(min-width:901px) { .compact-chart { display:none } }
+
+.table-root .container:has(.draft-layout) { padding:0; max-width:none }
+.table-root .card-container.card-small { min-width:64px }
+.table-root .card-container.card-small .card-badge { font-size:clamp(6px, calc(var(--card-width-sm) * 0.08), 9px) }

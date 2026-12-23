@@ -1,3 +1,4 @@
+import { usePreferences } from '../../context/preferences';
 import type { ScryfallCard } from '../../types';
 import { getCardImageUrl } from '../../services/scryfall';
 import './Card.css';
@@ -79,7 +80,9 @@ export function Card({
     face = 'front'
 }: CardProps) {
     const imageUrl = getCardImageUrl(card, size === 'large' ? 'large' : 'normal', face);
+    const { prefs } = usePreferences();
     const badges = getSpecialBadges(card);
+    if (prefs.rarity) badges.unshift({ label: card.rarity.toUpperCase(), className: 'rank' });
     const hasSpecialBadges = badges.length > 0;
 
     const classNames = [

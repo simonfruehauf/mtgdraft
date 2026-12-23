@@ -11,7 +11,7 @@ const cardTextCache = new Map<string, string>();
 /**
  * Rate-limited fetch to respect Scryfall's API limits
  */
-async function rateLimitedFetch(url: string): Promise<Response> {
+export async function rateLimitedFetch(url: string, init?: RequestInit): Promise<Response> {
     const now = Date.now();
     const timeSinceLastRequest = now - lastRequestTime;
 
@@ -20,7 +20,7 @@ async function rateLimitedFetch(url: string): Promise<Response> {
     }
 
     lastRequestTime = Date.now();
-    return fetch(url);
+    return fetch(url, init);
 }
 
 /**

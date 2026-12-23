@@ -1,7 +1,10 @@
+import { SizeRail, PickChart } from '../TableTools';
+import { botSlot } from '../../services/botPick';
+import { passAfterPicks } from '../../services/draftRound';
 import { useState, useEffect, useRef, useCallback } from 'react';
 
 import type { ScryfallCard, DraftSettings, BotPlayer } from '../../types';
-import { generateDraftBoosters } from '../../services/boosterGenerator';
+import { makePacks } from '../../services/packPlan';
 import { Card } from '../Card';
 import { shouldRotateCard, fetchCardText } from '../../services/scryfall';
 import { formatOracleText } from '../../services/textFormatter';
@@ -49,19 +52,15 @@ export function DraftPick({ settings, onComplete, onBack }: DraftPickProps) {
 
     async function initializeDraft() {
         try {
+            setError(null);
             setLoading(true);
 
             // Generate all boosters
-            const boosters = await generateDraftBoosters(
-                settings.setCode,
-                settings.boosterType,
-                settings.numberOfPacks,
-                settings.numberOfPlayers
-            );
+            const boosters = await makePacks(settings);
 
             // Convert to 3D array [pack][player][cards]
             const boosterArrays: ScryfallCard[][][] = boosters.map(pack =>
-                pack.map(booster => [...booster.cards])
+                pack.map(booster => booster.cards.map(card => ({ ...card })))
             );
 
             setAllBoosters(boosterArrays);
@@ -72,7 +71,6 @@ export function DraftPick({ settings, onComplete, onBack }: DraftPickProps) {
                 newBots.push({
                     id: `bot-${i}`,
                     name: BOT_NAMES[i - 1] || `Bot ${i}`,
-                    colorPreferences: [],
                     pickedCards: []
                 });
             }
@@ -163,6 +161,7 @@ export function DraftPick({ settings, onComplete, onBack }: DraftPickProps) {
 
     // Keyboard navigation
     const handleKeyDown = useCallback((e: KeyboardEvent) => {
+        if (document.querySelector('dialog[open]') || (e.target instanceof HTMLElement && e.target.matches('input, select, textarea, button'))) return;
         if (loading || currentPack.length === 0) return;
 
         // Number keys 1-9 to select cards
@@ -179,7 +178,7 @@ export function DraftPick({ settings, onComplete, onBack }: DraftPickProps) {
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault();
             const currentIndex = selectedCard
-                ? currentPack.findIndex(c => c.id === selectedCard.id)
+                ? currentPack.indexOf(selectedCard)
                 : -1;
 
             let newIndex: number;
@@ -215,14 +214,8 @@ export function DraftPick({ settings, onComplete, onBack }: DraftPickProps) {
     }, [handleKeyDown]);
 
     function handleCardClick(card: ScryfallCard) {
-        // Toggle selection or select new
-        if (selectedCard?.id === card.id) {
-            // Optional: Deselect if clicking same card? 
-            // Or maybe double click to confirm?
-        } else {
-            setSelectedCard(card);
-            setIsFlipped(false);
-        }
+        setSelectedCard(card);
+        setIsFlipped(false);
     }
 
     // Allow double click to confirm immediately
@@ -232,49 +225,20 @@ export function DraftPick({ settings, onComplete, onBack }: DraftPickProps) {
 
 
     function confirmPick(card: ScryfallCard = selectedCard!) {
-        if (!card) return;
-
-        // Logging removed
-
-
-
-        // Add to picked cards
+        if (!card || !currentPack.includes(card)) return;
         const newPicked = [...pickedCards, card];
         setPickedCards(newPicked);
 
-        // Remove from current pack
-        const remainingPack = currentPack.filter(c => c.id !== card.id);
-
-        // Bot picks
-        const newBots = [...bots];
-        const newBotPacks = botPacks.map((pack, i) => {
-            if (pack.length === 0) return pack;
-
-            // Simple bot AI: pick by rarity, then by established color
-            const bot = newBots[i];
-            const pickedCard = botPick(pack, bot);
-            bot.pickedCards.push(pickedCard);
-
-            // Update color preferences based on pick
-            if (pickedCard.colors && pickedCard.colors.length > 0) {
-                for (const color of pickedCard.colors) {
-                    if (!bot.colorPreferences.includes(color)) {
-                        bot.colorPreferences.push(color);
-                    }
-                }
-            }
-
-            return pack.filter(c => c.id !== pickedCard.id);
+        const slots = [currentPack.indexOf(card)];
+        const newBots = bots.map((bot, i) => {
+            const pack = botPacks[i];
+            const slot = botSlot(pack, bot.pickedCards);
+            slots.push(slot);
+            return { ...bot, pickedCards: [...bot.pickedCards, pack[slot]] };
         });
-
         setBots(newBots);
-
-        // Pass packs (simulate rotation)
-        const nextPickNumber = pickNumber + 1;
-        const packSize = settings.boosterType === 'play' ? 14 :
-            settings.boosterType === 'set' ? 12 : 15;
-
-        if (nextPickNumber >= packSize - 1 || remainingPack.length === 0) {
+        const nextHands = passAfterPicks([currentPack, ...botPacks], slots, packNumber);
+        if (!nextHands) {
             // Pack is done, move to next pack
             const nextPackNumber = packNumber + 1;
 
@@ -291,25 +255,9 @@ export function DraftPick({ settings, onComplete, onBack }: DraftPickProps) {
             setCurrentPack(allBoosters[nextPackNumber][0]);
             setBotPacks(allBoosters[nextPackNumber].slice(1));
         } else {
-            // Pass packs around
-            // In odd packs, pass left (bots pass to us); in even packs, pass right
-            const passLeft = packNumber % 2 === 0;
-
-            if (passLeft) {
-                // We receive from bot 0, bot 0 receives from bot 1, etc.
-                const firstBotPack = newBotPacks[0];
-                const rotatedBotPacks = [...newBotPacks.slice(1), remainingPack];
-                setCurrentPack(firstBotPack);
-                setBotPacks(rotatedBotPacks);
-            } else {
-                // We pass to bot 0, last bot's pack comes to us
-                const lastBotPack = newBotPacks[newBotPacks.length - 1];
-                const rotatedBotPacks = [remainingPack, ...newBotPacks.slice(0, -1)];
-                setCurrentPack(lastBotPack);
-                setBotPacks(rotatedBotPacks);
-            }
-
-            setPickNumber(nextPickNumber);
+            setCurrentPack(nextHands[0]);
+            setBotPacks(nextHands.slice(1));
+            setPickNumber(pickNumber + 1);
         }
 
         // Reset selection and timer
@@ -318,28 +266,6 @@ export function DraftPick({ settings, onComplete, onBack }: DraftPickProps) {
         if (settings.pickTimeSeconds > 0) {
             setTimeLeft(settings.pickTimeSeconds);
         }
-    }
-
-    // Simple bot picking logic
-    function botPick(pack: ScryfallCard[], bot: BotPlayer): ScryfallCard {
-        // Sort by rarity (mythic > rare > uncommon > common)
-        const rarityOrder = { mythic: 0, rare: 1, uncommon: 2, common: 3, special: 1, bonus: 2 };
-        const sorted = [...pack].sort((a, b) =>
-            (rarityOrder[a.rarity] || 4) - (rarityOrder[b.rarity] || 4)
-        );
-
-        // If bot has color preferences, try to find a card in those colors
-        if (bot.colorPreferences.length > 0) {
-            const onColorCards = sorted.filter(card =>
-                card.colors?.some(c => bot.colorPreferences.includes(c))
-            );
-            if (onColorCards.length > 0) {
-                return onColorCards[0];
-            }
-        }
-
-        // Otherwise pick best by rarity
-        return sorted[0];
     }
 
     if (loading) {
@@ -368,6 +294,8 @@ export function DraftPick({ settings, onComplete, onBack }: DraftPickProps) {
     return (
         <div className="draft-layout">
             <div className="draft-main">
+                <SizeRail />
+                <div className="compact-chart"><PickChart cards={pickedCards} /></div>
                 <div className="draft-header">
                     <div className="draft-info">
                         <div className="draft-info-item">
@@ -402,15 +330,15 @@ export function DraftPick({ settings, onComplete, onBack }: DraftPickProps) {
                 <div className="pack-container">
                     {currentPack.map((card, index) => (
                         <div
-                            key={card.id}
-                            className={`pack-card ${selectedCard?.id === card.id ? 'selected' : ''}`}
+                            key={`${card.id}-${index}`}
+                            className={`pack-card ${selectedCard === card ? 'selected' : ''}`}
                             onMouseEnter={() => handleCardHover(card)}
                             onClick={() => handleCardClick(card)}
                             onDoubleClick={() => handleCardDoubleClick(card)}
                         >
                             <Card
                                 card={card}
-                                selected={selectedCard?.id === card.id}
+                                selected={selectedCard === card}
                             />
                             {index < 9 && (
                                 <span className="card-hotkey">{index + 1}</span>
@@ -461,6 +389,7 @@ export function DraftPick({ settings, onComplete, onBack }: DraftPickProps) {
                 )}
 
                 <div className="pool-preview">
+                    <PickChart cards={pickedCards} />
                     <h3>Your Picks ({pickedCards.length})</h3>
 
                     {(['mythic', 'rare', 'uncommon', 'common'] as const).map(rarity => {

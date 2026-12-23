@@ -105,6 +105,7 @@ export interface DraftState {
 export type DraftMode = 'draft' | 'sealed' | 'multiplayer';
 
 export interface DraftSettings {
+  plan?: import('../services/packPlan').Plan;
   setCode: string;
   setName: string;
   boosterType: BoosterType;
@@ -129,7 +130,6 @@ export interface Deck {
 export interface BotPlayer {
   id: string;
   name: string;
-  colorPreferences: string[];  // Preferred colors based on early picks
   pickedCards: ScryfallCard[];
 }
 

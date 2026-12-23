@@ -17,17 +17,20 @@ class PeerService {
 
     // Initialize as Host
     initializeHost(): Promise<string> {
+        this.disconnect();
         return new Promise((resolve, reject) => {
             // No ID provided = generate random ID (PeerJS default)
-            this.peer = new Peer();
+            const peer = this.peer = new Peer();
 
-            this.peer.on('open', (id) => {
+            peer.on('open', (id) => {
+                if (peer !== this.peer) return;
                 this.myId = id;
                 console.log('Host initialized with ID:', id);
                 resolve(id);
             });
 
-            this.peer.on('connection', (conn) => {
+            peer.on('connection', (conn) => {
+                if (peer !== this.peer) return;
                 this.handleConnection(conn);
             });
 
@@ -40,15 +43,18 @@ class PeerService {
 
     // Initialize as Guest and connect to Host
     initializeGuest(hostId: string): Promise<DataConnection> {
+        this.disconnect();
         return new Promise((resolve, reject) => {
-            this.peer = new Peer(); // Generate our own ID first
+            const peer = this.peer = new Peer(); // Generate our own ID first
 
-            this.peer.on('open', (id) => {
+            peer.on('open', (id) => {
+                if (peer !== this.peer) return;
                 this.myId = id;
                 console.log('Guest initialized, connecting to:', hostId);
-                const conn = this.peer!.connect(hostId);
+                const conn = peer.connect(hostId);
 
                 conn.on('open', () => {
+                    if (peer !== this.peer) return;
                     console.log('Connected to host');
                     this.handleConnection(conn);
                     resolve(conn);
@@ -67,18 +73,29 @@ class PeerService {
         });
     }
 
+    private closeListeners = new Set<(id: string) => void>();
+
+    onClose(listener: (id: string) => void) {
+        this.closeListeners.add(listener);
+        return () => { this.closeListeners.delete(listener); };
+    }
+
     private handleConnection(conn: DataConnection) {
         this.connections.set(conn.peer, conn);
 
         conn.on('data', (data: any) => {
+            if (this.connections.get(conn.peer) !== conn) return;
             const message = data as PeerMessage;
             this.triggerHandlers(message, conn);
         });
 
-        conn.on('close', () => {
-            console.log('Connection closed:', conn.peer);
+        const removePeer = () => {
+            if (this.connections.get(conn.peer) !== conn) return;
             this.connections.delete(conn.peer);
-        });
+            this.closeListeners.forEach(listener => listener(conn.peer));
+        };
+        conn.on('close', removePeer);
+        conn.on('error', removePeer);
     }
 
     on(type: string, handler: MessageHandler) {
@@ -120,13 +137,16 @@ class PeerService {
         });
     }
 
-    disconnect() {
-        if (this.peer) {
-            this.peer.destroy();
-            this.peer = null;
-        }
+    disconnect(drain = false) {
+        const peer = this.peer;
+        this.peer = null;
+        this.myId = '';
         this.connections.clear();
-        this.messageHandlers.clear();
+        // Keep the manager's permanent listeners. Components unregister on unmount.
+        if (!peer) return;
+        // Allow queued final results to reach guests before closing the host transport.
+        if (drain) setTimeout(() => peer.destroy(), 5000);
+        else peer.destroy();
     }
 
     getId() {

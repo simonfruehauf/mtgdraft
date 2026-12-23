@@ -1,4 +1,7 @@
-import { Routes, Route, useNavigate, Navigate } from 'react-router-dom';
+import { Settings, PreferencesProvider } from './components/TableTools';
+import { useEffect } from 'react';
+import { peerService } from './services/peerService';
+import { Routes, Route, useNavigate, Navigate, useLocation, useParams } from 'react-router-dom';
 import { DraftProvider, useDraft } from './context/DraftContext';
 import { SetSelector } from './components/SetSelector';
 import { DraftPick } from './components/DraftPick';
@@ -7,8 +10,8 @@ import { DraftComplete } from './components/DraftComplete';
 import { Lobby } from './components/Multiplayer/Lobby';
 import { MultiplayerDraft } from './components/Multiplayer/MultiplayerDraft';
 
-import type { ScryfallSet, BoosterType, DraftSettings, ScryfallCard } from './types';
-import { generateDraftBoosters } from './services/boosterGenerator';
+import type { DraftSettings, ScryfallCard } from './types';
+import { makePacks } from './services/packPlan';
 import { hostDraftManager } from './services/HostDraftManager';
 import type { MultiPlayer } from './types/multiplayer';
 import { sortCards } from './utils/cardUtils';
@@ -73,12 +76,13 @@ function LobbyRoute() {
 
   const handleLobbyStart = async (roomId: string, players: MultiPlayer[]) => {
     try {
-      const boosters = await generateDraftBoosters(
-        draftSettings.setCode,
-        draftSettings.boosterType,
-        draftSettings.numberOfPacks,
-        players.length
-      );
+      const boosters = await makePacks(draftSettings, players.length);
+
+      if (peerService.getId() !== roomId) return;
+      const seats = hostDraftManager.getPlayers();
+      if (players.length !== seats.length || players.some((player, i) => player.id !== seats[i].id)) {
+        throw new Error('The lobby changed while generating packs. Please start again.');
+      }
 
       const packsForServer: ScryfallCard[][][] = [];
       for (let i = 0; i < players.length; i++) {
@@ -96,7 +100,7 @@ function LobbyRoute() {
       navigate(`/multiplayer/${roomId}`);
     } catch (err) {
       console.error("Failed to generate multiplayer packs", err);
-      alert("Failed to generate packs. Check console.");
+      if (peerService.getId() === roomId) throw err;
     }
   };
 
@@ -116,23 +120,8 @@ function MultiplayerGameRoute() {
   const { draftSettings } = useDraft();
   const navigate = useNavigate();
 
-  // Params handled inside component effectively via props in existing code, 
-  // but here we might need to extract params if we change MultiplayerDraft
-  // For now, we need to pass roomId.
-  // Let's rely on the component parsing URL or context? 
-  // Actually MultiplayerDraft takes roomId as prop.
-  // We can use useParams.
-  // But wait, the existing code passed it via state.
-
-  // Simplification: We'll assume the URL has the ID.
-  // const { roomId } = useParams();
-  // But we need to update MultiplayerDraft to take it from params or we pass it here.
-  // Let's just use window.location for now or better, a wrapper.
-
-  // Actually, let's keep it simple.
-  // We will render it with a wrapper that gets the ID.
-  const path = window.location.pathname;
-  const roomId = path.split('/').pop() || '';
+  const { roomId } = useParams();
+  if (!roomId || !draftSettings || !peerService.getId()) return <Navigate to="/" replace />;
 
   return (
     <div className="container">
@@ -173,7 +162,7 @@ function CompleteRoute() {
       onRedoDraft={() => {
         // Restart with same settings
         startDraft(settings);
-        navigate('/draft');
+        navigate(settings.draftMode === 'multiplayer' ? '/lobby' : '/draft');
       }}
       onExport={() => {
         const sortedPicks = sortCards(picks);
@@ -192,7 +181,15 @@ function AppContent() {
   const navigate = useNavigate();
   const { startDraft, endDraft, draftSettings } = useDraft();
 
-  function handleSetSelect(_set: ScryfallSet, _boosterType: BoosterType, settings: DraftSettings) {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (!pathname.startsWith('/multiplayer/')) {
+      hostDraftManager.reset();
+      peerService.disconnect();
+    }
+  }, [pathname]);
+
+  function handleSetSelect(settings: DraftSettings) {
     startDraft(settings);
 
     if (settings.draftMode === 'sealed') {
@@ -216,6 +213,7 @@ function AppContent() {
           MTG Draft Simulator
         </a>
         <div className="nav-links">
+          <Settings />
 
           {draftSettings && (
             <button className="btn btn-ghost" onClick={handleBackToHome}>
@@ -227,17 +225,7 @@ function AppContent() {
 
       <main className="main">
         <Routes>
-          <Route path="/" element={
-            <div className="container">
-              <div className="home-hero fade-in">
-                <h1>MTG Draft Simulator</h1>
-                <p>
-                  Draft Magic: The Gathering sets against AI bots, or open packs in sealed mode.
-                </p>
-              </div>
-              <SetSelector onSelect={handleSetSelect} />
-            </div>
-          } />
+          <Route path="/" element={<SetSelector onSelect={handleSetSelect} />} />
           <Route path="/draft" element={<DraftRoute />} />
           <Route path="/sealed" element={<SealedRoute />} />
           <Route path="/lobby" element={<LobbyRoute />} />
@@ -253,7 +241,7 @@ function AppContent() {
 export default function App() {
   return (
     <DraftProvider>
-      <AppContent />
+      <PreferencesProvider><AppContent /></PreferencesProvider>
     </DraftProvider>
   );
 }
